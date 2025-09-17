@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>CryptoSim — Fixed & Full</title>
+
+  <!-- Tailwind for styling (keeps your existing look) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- ApexCharts for charts -->
+  <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+
+  <!--
+    NOTES:
+    - This file is derived from your original site code and contains only fixes.
+    - Fixes made:
+        1. combo-list (coins) items are now reliably clickable (event listeners attached).
+        2. modal z-index fixed so header/banner no longer overlaps Sign up / Log in / Review modals.
+        3. review submit and rendering fixed (saves to localStorage and shows immediately).
+        4. improved chart & coin selection robustness.
+        5. small color/contrast fixes for light mode.
+    - No feature removal; kept buy/sell, lazy load, CSV export, reset, auth demo.
+  -->
+
+  <style>
+    /* ---------------- Basic colors & layout ---------------- */
+    :root{
+      --bg-dark:#071427;
+      --card-dark:#0d2233;
+      --muted-dark:#9fb3cf;
+      --accent:#2EA1FF;
+      --light-text:#0b1220;
+    }
+    html,body{height:100%;}
+    body { font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; transition: background .16s, color .16s; margin:0; -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale; }
+    body.dark { background: linear-gradient(180deg,var(--bg-dark), #021021); color:#e6f0ff; }
+    body.light { background: #f8fafc; color:var(--light-text); }
+
+    /* Header */
+    header.site-header {
+      position: sticky;
+      top: 0;
+      z-index: 60; /* header sits above page but below modals */
+      backdrop-filter: blur(6px);
+      border-bottom: 1px solid rgba(255,255,255,0.03);
+    }
+
+    /* Cards */
+    .card { border-radius: 12px; padding: 14px; box-shadow: 0 8px 30px rgba(2,6,23,0.38); background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.03); }
+    body.light .card { background:#fff; border:1px solid rgba(2,6,23,0.04); color:var(--light-text); box-shadow:0 6px 18px rgba(2,6,23,0.06); }
+    .muted { color: var(--muted-dark); }
+    body.light .muted { color: #6b7280; }
+
+    /* Buttons */
+    .btn { border-radius:10px; padding:8px 12px; font-weight:600; transition: transform .12s, box-shadow .12s; cursor:pointer; border: none; }
+    .btn:active { transform: translateY(1px); }
+    .btn-sky{ background: linear-gradient(90deg,#0284c7,#06b6d4); color:white; box-shadow:0 8px 30px rgba(3,105,161,0.12); }
+    body.light .btn-sky{ color: white; }
+    .btn-green{ background: linear-gradient(90deg,#059669,#34d399); color:white; }
+    .btn-red{ background: linear-gradient(90deg,#dc2626,#f87171); color:white; }
+    .btn-gray{ background:#475569; color:white; }
+    .btn-amber{ background: linear-gradient(90deg,#f59e0b,#fbbf24); color:#04111a; }
+
+    /* Combo list (coin dropdown) */
+    .combo-list { max-height:320px; overflow:auto; border-radius:8px; position:relative; z-index: 1200; background:transparent; }
+    .combo-item { padding:8px; display:flex; align-items:center; gap:10px; cursor:pointer; border-radius:6px; user-select:none; }
+    .combo-item:hover { background: rgba(255,255,255,0.02); }
+    body.light .combo-item:hover { background: rgba(2,6,23,0.03); }
+
+    .coin-img { width:22px; height:22px; border-radius:50%; object-fit:cover; }
+
+    /* Stars */
+    .star{ cursor:pointer; width:28px; height:28px; display:inline-block; margin-right:4px; }
+    .star svg path{ transition: fill .12s; }
+    .star.on svg path{ fill:#fbbf24; stroke:#f59e0b; }
+    .star.off svg path{ fill: rgba(255,255,255,0.06); stroke: rgba(255,255,255,0.12); }
+    body.light .star.off svg path{ fill: rgba(17,24,39,0.06); stroke: rgba(17,24,39,0.12); }
+
+    /* small text */
+    .small-muted{ font-size:0.9rem; color:rgba(148,163,184,0.9); }
+    .positive{ color:#34d399; } .negative{ color:#fb7185; }
+
+    /* Ensure modals are above everything */
+    .modal-overlay { z-index: 9999; position: fixed; inset: 0; display:flex; align-items:center; justify-content:center; }
+
+    /* Utility */
+    .hidden { display:none !important; }
+    @media (max-width:900px){ .logo-mark{ display:none; } .grid-main{ grid-template-columns: 1fr !important; } }
+  </style>
+</head>
+<body class="dark">
+
+  <!-- HEADER -->
+  <header class="site-header card glass">
+    <div class="max-w-6xl mx-auto flex items-center justify-between gap-4 px-4 py-3">
+      <div class="flex items-center gap-3">
+        <svg class="logo-mark w-10 h-10" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+          <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#2EA1FF"/><stop offset="1" stop-color="#8A2BFF"/></linearGradient></defs>
+          <circle cx="32" cy="32" r="30" fill="url(#g)"></circle>
+          <path d="M20 40 L28 20 L44 36 L36 44 L28 32 L20 40 Z" fill="#021022"/>
+        </svg>
+        <div>
+          <div class="font-semibold text-lg">CryptoSim</div>
+          <div class="text-xs muted">Paper trading • Live prices</div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <input id="globalSearch" placeholder="Search (e.g. BTC)" class="hidden md:block px-3 py-2 rounded border bg-transparent" />
+        <button id="donateBtn" class="btn btn-amber">Donate</button>
+        <button id="resetBtn" class="btn btn-gray">Reset Simulation</button>
+        <button id="themeBtn" class="btn btn-gray">Light / Dark</button>
+        <button id="openReview" class="btn btn-amber">Leave Review</button>
+        <div id="userBadge" class="px-3 py-2 rounded bg-slate-800 text-sm">Guest</div>
+        <button id="authBtn" class="btn btn-sky">Sign up / Log in</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN CONTENT -->
+  <main class="app-main max-w-6xl mx-auto p-6 grid grid-cols-12 gap-6 grid-main" style="grid-template-columns: 300px 1fr;">
+    <!-- LEFT SIDEBAR -->
+    <aside class="col-span-3 space-y-4">
+      <div class="card glass">
+        <div class="flex items-center justify-between">
+          <div class="font-semibold">Markets</div>
+          <div class="text-xs muted">lazy load</div>
+        </div>
+
+        <div class="mt-3">
+          <label class="text-sm muted">Search / Select</label>
+          <input id="coinBox" placeholder="Type symbol or name (BTC)" class="w-full p-2 rounded border mt-2 bg-transparent" autocomplete="off" />
+          <div id="comboList" class="combo-list hidden glass mt-2"></div>
+          <div id="coinsStatus" class="mt-2 text-xs muted">Loading coins...</div>
+        </div>
+
+        <div class="mt-4">
+          <label class="text-sm muted">Amount (USD)</label>
+          <input id="amount" type="number" value="1000" class="w-full p-2 rounded border mt-2 bg-transparent" />
+        </div>
+
+        <div class="flex gap-2 mt-3">
+          <button id="buyBtn" class="btn btn-green flex-1">Buy</button>
+          <button id="sellBtn" class="btn btn-red flex-1">Sell</button>
+        </div>
+
+        <div class="mt-3">
+          <button id="exportCsv" class="btn btn-gray w-full">Export Positions (CSV)</button>
+        </div>
+      </div>
+
+      <div class="card glass">
+        <div class="flex items-center justify-between">
+          <div class="font-semibold">Account</div>
+          <div class="text-xs muted">Balance</div>
+        </div>
+
+        <div class="mt-3">
+          <div class="text-sm">Cash balance</div>
+          <div id="cashBalance" class="text-2xl font-bold mt-1">$10,000,000.00</div>
+          <div id="realizedPL" class="text-sm small-muted mt-1">Realized P/L: $0.00</div>
+        </div>
+
+        <div class="mt-4 small-muted">
+          <div><strong>Instructions</strong></div>
+          <ol class="list-decimal pl-5 mt-2 text-sm">
+            <li>Select a coin (search box) or pick from the list that appears.</li>
+            <li>Enter USD amount and click <span class="font-semibold text-green-300">Buy</span>.</li>
+            <li>Open positions appear in the table; click <span class="font-semibold text-red-300">Sell</span> to close and realize P/L.</li>
+            <li>Reset Simulation clears portfolio and balance back to $10,000,000.</li>
+          </ol>
+        </div>
+      </div>
+    </aside>
+
+    <!-- MAIN -->
+    <section class="col-span-9 space-y-6">
+      <div class="card glass">
+        <div class="flex items-start justify-between">
+          <div>
+            <div id="coinTitle" class="text-2xl font-semibold">Pick a coin</div>
+            <div id="coinMeta" class="text-xs muted">Price: — • Market cap: —</div>
+          </div>
+          <div class="flex gap-2">
+            <button id="lineBtn" class="btn btn-gray">Line (fast)</button>
+            <button id="candleBtn" class="btn btn-gray">Candles (optional)</button>
+            <button id="refreshBtn" class="btn btn-gray">Refresh</button>
+          </div>
+        </div>
+
+        <div id="chart" style="height:420px;margin-top:12px;"></div>
+        <div class="tiny muted mt-2">Line chart loads instantly; request candles only when needed.</div>
+      </div>
+
+      <div class="card glass">
+        <div class="flex items-center justify-between mb-3">
+          <div class="font-semibold">Positions</div>
+          <div class="text-xs muted">Unrealized / Realized</div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="min-w-full text-sm">
+            <thead class="muted text-xs">
+              <tr>
+                <th class="p-2">Coin</th><th class="p-2">Qty</th><th class="p-2">Avg Buy</th><th class="p-2">Current</th><th class="p-2">Invested</th><th class="p-2">Unrealized $</th><th class="p-2">Unrealized %</th><th class="p-2">Action</th>
+              </tr>
+            </thead>
+            <tbody id="positionsBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card glass">
+        <div class="font-semibold mb-3">Reviews</div>
+        <div id="reviewsList" class="space-y-3"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- AUTH MODAL -->
+  <div id="authModal" class="modal-overlay hidden" aria-hidden="true" style="background: rgba(0,0,0,0.45);">
+    <div class="card max-w-md mx-auto mt-8 text-center" style="max-width:680px; width:90%;">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-2xl font-bold">Welcome to CryptoSim</h2>
+        <button id="authClose" class="btn btn-gray">Close</button>
+      </div>
+      <div>
+        <input id="authEmail" type="email" placeholder="Email" class="w-full p-3 mb-2 rounded text-black" />
+        <input id="authPass" type="password" placeholder="Password" class="w-full p-3 mb-2 rounded text-black" />
+        <div class="flex gap-2 mt-4 justify-center">
+          <button id="authSignup" class="btn btn-sky px-4 py-2 rounded">Sign Up</button>
+          <button id="authLogin" class="btn btn-green px-4 py-2 rounded">Log In</button>
+        </div>
+        <p id="authStatus" class="mt-4 text-sm muted"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- REVIEW MODAL -->
+  <div id="reviewModal" class="modal-overlay hidden" aria-hidden="true" style="background: rgba(0,0,0,0.45);">
+    <div class="card max-w-lg mx-auto p-6" style="width:92%;max-width:720px;">
+      <div class="flex items-center justify-between">
+        <div class="font-semibold">Leave a review</div>
+        <button id="reviewClose" class="btn btn-gray">Close</button>
+      </div>
+      <div class="mt-4">
+        <div id="starRow" class="flex items-center gap-2"></div>
+        <textarea id="reviewText" rows="4" class="w-full p-2 border rounded mt-3" placeholder="Write your review..."></textarea>
+        <div class="flex justify-end gap-2 mt-3">
+          <button id="submitReview" class="btn btn-sky">Submit review</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- STATUS / DEBUG (small) -->
+  <div id="statusBar" style="position:fixed;right:12px;bottom:12px;background:rgba(0,0,0,0.45);color:white;padding:6px 10px;border-radius:8px;font-size:0.9rem;z-index:2000">Ready</div>
+
+<script>
+/* ========================================================
+   CryptoSim — Fixed version
+   - fixes clickable coins, modal overlap, review submission
+   - uses CoinGecko (via proxy if needed)
+   - preserves original structure & features
+   ======================================================== */
+
+/* ---------------- CONFIG & STATE ---------------- */
+const PROXY_ENABLED = true;
+const PROXY_PREFIX = 'https://corsproxy.io/?'; // change if you have a stable proxy
+const API_BASE = 'https://api.coingecko.com/api/v3';
+const COIN_CACHE_KEY = 'cg_lazy_50pages';
+const COIN_CACHE_TTL = 1000 * 60 * 60;
+const OHLC_CACHE_PREFIX = 'cg_ohlc_';
+const OHLC_TTL = 1000 * 60 * 60 * 6;
+const REFRESH_INTERVAL = 60000;
+
+let coins = [], coinMap = {}, selectedCoin = null;
+let chartInstance = null;
+let positions = []; // {id, coin, symbol, name, qty, avgBuyPrice, invested}
+let cash = parseFloat(localStorage.getItem('cs_cash') || '10000000');
+let realizedPL = parseFloat(localStorage.getItem('cs_realized') || '0');
+let ratingValue = 5;
+let currentUser = null;
+
+/* ---------------- HELPERS ---------------- */
+function $(id){ return document.getElementById(id); }
+function sleep(ms){ return new Promise(r => setTimeout(r, ms)); }
+function fmt(n){ return (typeof n === 'number') ? n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : n; }
+function proxyUrl(url){ return PROXY_ENABLED ? (PROXY_PREFIX + encodeURIComponent(url)) : url; }
+async function safeFetch(url){
+  const res = await fetch(proxyUrl(url));
+  if(!res.ok) throw new Error('Network response not OK: ' + res.status);
+  return res;
+}
+
+/* ---------------- UI init ---------------- */
+$('cashBalance').textContent = `$${fmt(cash)}`;
+$('realizedPL').textContent = `Realized P/L: $${fmt(realizedPL)}`;
+
+/* ---------------- THEME ---------------- */
+(function applyTheme(){ const t = localStorage.getItem('theme') || 'dark'; document.body.classList.remove('dark','light'); document.body.classList.add(t); })();
+$('themeBtn').addEventListener('click', ()=>{ const next = document.body.classList.contains('dark') ? 'light' : 'dark'; localStorage.setItem('theme', next); document.body.classList.remove('dark','light'); document.body.classList.add(next); if(chartInstance) chartInstance.updateOptions({ theme: { mode: next } }); });
+
+/* ---------------- AUTH (local demo) ---------------- */
+function updateAuthUI(){ if(currentUser){ $('userBadge').textContent = `Signed in: ${currentUser}`; $('authBtn').textContent = 'Log out'; $('authBtn').className = 'btn btn-red'; } else { $('userBadge').textContent = 'Guest'; $('authBtn').textContent='Sign up / Log in'; $('authBtn').className = 'btn btn-sky'; } }
+(function restoreUser(){ const u = localStorage.getItem('demo_user'); if(u){ currentUser = u; updateAuthUI(); loadPositionsFromStorage(); renderPositions(); } })();
+$('authBtn').addEventListener('click', ()=>{
+  if(currentUser){ // log out
+    currentUser = null; localStorage.removeItem('demo_user'); updateAuthUI(); loadPositionsFromStorage(); renderPositions(); return;
+  }
+  // open modal
+  $('authModal').classList.remove('hidden');
+});
+$('authClose').addEventListener('click', ()=> $('authModal').classList.add('hidden'));
+$('authSignup').addEventListener('click', ()=>{ const e = $('authEmail').value.trim(), p = $('authPass').value; if(!e || !p){ $('authStatus').textContent = 'Provide email & password'; return; } localStorage.setItem('demo_user', e); currentUser = e; $('authModal').classList.add('hidden'); updateAuthUI(); loadPositionsFromStorage(); renderPositions(); });
+$('authLogin').addEventListener('click', ()=>{ const e = $('authEmail').value.trim(), p = $('authPass').value; if(!e || !p){ $('authStatus').textContent = 'Provide email & password'; return; } const demo = localStorage.getItem('demo_user'); if(demo === e){ currentUser = e; $('authModal').classList.add('hidden'); updateAuthUI(); loadPositionsFromStorage(); renderPositions(); } else $('authStatus').textContent = 'User not found (local demo)'; });
+
+/* ---------------- COIN LOADING (lazy 50) ---------------- */
+async function loadCoinsLazy(batchSize = 50){
+  try{
+    const cached = JSON.parse(localStorage.getItem(COIN_CACHE_KEY) || 'null');
+    const now = Date.now();
+    if(cached && cached.ts && (now - cached.ts) < COIN_CACHE_TTL){
+      coins = cached.data; coins.forEach(c => coinMap[c.id] = c);
+      $('coinsStatus').textContent = `Loaded ${coins.length} coins (cached)`;
+      renderCombo(coins.slice(0, 50));
+      return;
+    }
+  }catch(e){ console.warn('cache read failed', e); }
+
+  try{
+    $('coinsStatus').textContent = 'Loading top coins (first batch)...';
+    const first = await safeFetch(`${API_BASE}/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=${batchSize}&page=1`).then(r=>r.json());
+    coins = first.map(c => ({ id:c.id, symbol:c.symbol.toUpperCase(), name:c.name, image:c.image, current_price: c.current_price }));
+    coins.forEach(c => coinMap[c.id] = c);
+    localStorage.setItem(COIN_CACHE_KEY, JSON.stringify({ ts: Date.now(), data: coins }));
+    $('coinsStatus').textContent = `Loaded ${coins.length} coins (1) — loading rest...`;
+    renderCombo(coins.slice(0,50));
+    const totalPages = Math.max(1, Math.floor(1000 / batchSize));
+    (async function loadRest(){
+      for(let p = 2; p <= totalPages; p++){
+        try{
+          await sleep(400);
+          const resp = await safeFetch(`${API_BASE}/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=${batchSize}&page=${p}`);
+          const arr = await resp.json();
+          arr.forEach(c => {
+            if(!coinMap[c.id]){
+              const obj = { id:c.id, symbol:c.symbol.toUpperCase(), name:c.name, image:c.image, current_price: c.current_price };
+              coinMap[c.id] = obj; coins.push(obj);
+            } else {
+              // update price if cached earlier
+              coinMap[c.id].current_price = c.current_price;
+            }
+          });
+          localStorage.setItem(COIN_CACHE_KEY, JSON.stringify({ ts: Date.now(), data: coins }));
+          $('coinsStatus').textContent = `Loaded ${coins.length} coins (page ${p})`;
+        }catch(e){ console.warn('lazy page failed', p, e); /* continue */ }
+      }
+    })();
+  }catch(e){
+    console.error('loadCoinsLazy failed', e);
+    $('coinsStatus').textContent = 'Failed to load coins — check proxy/network';
+  }
+}
+
+/* ---------------- COMBO UI (fixed clickable behavior) ---------------- */
+function renderCombo(list){
+  const cl = $('comboList');
+  cl.innerHTML = '';
+  if(!list || !list.length){ cl.classList.add('hidden'); return; }
+  const frag = document.createDocumentFragment();
+  list.slice(0,200).forEach(c => {
+    const row = document.createElement('div');
+    row.className = 'combo-item';
+    row.innerHTML = `<img src="${c.image}" class="coin-img"/><div><div class="font-semibold">${c.symbol}</div><div class="text-xs muted">${c.name}</div></div>`;
+    // use addEventListener to ensure click is registered reliably
+    row.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      $('coinBox').value = `${c.symbol} — ${c.name}`;
+      cl.classList.add('hidden');
+      // update selectedCoin's latest price if present
+      if(coinMap[c.id] && coinMap[c.id].current_price !== undefined) c.current_price = coinMap[c.id].current_price;
+      selectCoin(c);
+    });
+    frag.appendChild(row);
+  });
+  cl.appendChild(frag);
+  cl.classList.remove('hidden');
+}
+$('coinBox').addEventListener('input', function(){
+  const q = this.value.trim().toLowerCase();
+  if(!q) return renderCombo(coins.slice(0,50));
+  const filtered = coins.filter(c => c.symbol.toLowerCase().includes(q) || c.name.toLowerCase().includes(q) || c.id.toLowerCase().includes(q));
+  renderCombo(filtered);
+});
+$('globalSearch').addEventListener('keyup', function(e){
+  if(e.key !== 'Enter') return;
+  const q = this.value.trim().toLowerCase();
+  const found = coins.find(c => c.symbol.toLowerCase() === q || c.id.toLowerCase() === q || c.name.toLowerCase() === q);
+  if(found){ selectCoin(found); $('coinBox').value = `${found.symbol} — ${found.name}`; window.scrollTo({ top: 120, behavior:'smooth' }); }
+  else alert('Coin not found in cached list (try after lazy load completes).');
+});
+
+/* ---------------- CHART: line fast, candles on demand ---------------- */
+async function drawLine(coinId){
+  try{
+    // fast: use market_chart 1 day / minute
+    const resp = await safeFetch(`${API_BASE}/coins/${coinId}/market_chart?vs_currency=usd&days=1&interval=minute`);
+    const j = await resp.json();
+    if(!j || !j.prices) throw new Error('No price data');
+    const series = j.prices.map(p => ({ x: p[0], y: p[1] }));
+    const opts = { chart:{ type:'line', height:420, animations:{ enabled:false }, toolbar:{show:true} }, series:[{ data: series, name:'Price' }], xaxis:{ type:'datetime' }, theme:{ mode: document.body.classList.contains('light') ? 'light' : 'dark' } };
+    if(!chartInstance){ chartInstance = new ApexCharts($('chart'), opts); await chartInstance.render(); } else { chartInstance.updateOptions(opts); chartInstance.updateSeries([{ data: series }]); }
+  }catch(e){
+    console.warn('drawLine failed', e);
+    $('coinMeta').textContent = 'Chart data unavailable';
+  }
+}
+async function drawCandles(coinId){
+  try{
+    const key = OHLC_CACHE_PREFIX + coinId + '_30';
+    const cached = JSON.parse(localStorage.getItem(key) || 'null');
+    let formatted = null;
+    if(cached && (Date.now() - cached.ts) < OHLC_TTL) formatted = cached.data;
+    else {
+      const resp = await safeFetch(`${API_BASE}/coins/${coinId}/ohlc?vs_currency=usd&days=30`);
+      if(!resp.ok) throw new Error('OHLC fetch failed ' + resp.status);
+      const arr = await resp.json();
+      formatted = arr.map(i => ({ x: i[0], y: [i[1],i[2],i[3],i[4]] }));
+      localStorage.setItem(key, JSON.stringify({ ts: Date.now(), data: formatted }));
+    }
+    if(formatted && formatted.length){
+      const opts = { chart:{ type:'candlestick', height:420, animations:{ enabled:false }, toolbar:{show:true} }, series:[{ data: formatted }], xaxis:{ type:'datetime' }, theme:{ mode: document.body.classList.contains('light') ? 'light' : 'dark' } };
+      if(!chartInstance){ chartInstance = new ApexCharts($('chart'), opts); await chartInstance.render(); } else { chartInstance.updateOptions(opts); chartInstance.updateSeries([{ data: formatted }]); }
+    } else {
+      throw new Error('No ohlc data');
+    }
+  }catch(e){ console.warn('drawCandles failed', e); alert('Candlestick data unavailable for this coin.'); }
+}
+
+/* ---------------- ORCHESTRATE SELECTION ---------------- */
+async function selectCoin(c){
+  if(!c) return;
+  // ensure we have the latest price if available
+  if(coinMap[c.id] && coinMap[c.id].current_price !== undefined) c.current_price = coinMap[c.id].current_price;
+  selectedCoin = c;
+  $('coinTitle').textContent = `${c.symbol} — ${c.name}`;
+  $('coinMeta').textContent = 'Loading...';
+  // draw line (fast)
+  await drawLine(c.id);
+  // fetch metadata (non-blocking)
+  (async ()=>{
+    try{
+      const resp = await safeFetch(`${API_BASE}/coins/${c.id}?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false&sparkline=false`);
+      const md = await resp.json();
+      const price = md.market_data?.current_price?.usd;
+      const mcap = md.market_data?.market_cap?.usd;
+      if(price) { c.current_price = price; coinMap[c.id] = coinMap[c.id] || {}; coinMap[c.id].current_price = price; }
+      $('coinMeta').textContent = `Price: $${price?fmt(price):'—'} • Market cap: $${mcap?Math.round(mcap).toLocaleString():'—'}`;
+    }catch(e){ $('coinMeta').textContent = 'Price: —'; console.warn('meta fetch failed', e); }
+  })();
+}
+
+/* ---------------- PRICING helpers & bulk fetch ---------------- */
+async function fetchPrice(coinId){
+  try{
+    const resp = await safeFetch(`${API_BASE}/simple/price?ids=${encodeURIComponent(coinId)}&vs_currencies=usd`);
+    const j = await resp.json();
+    return j[coinId]?.usd || null;
+  }catch(e){ console.warn('fetchPrice error', e); return null; }
+}
+async function bulkPrices(ids){
+  if(!ids.length) return {};
+  const out = {}; const CHUNK = 150;
+  for(let i=0;i<ids.length;i+=CHUNK){
+    const chunk = ids.slice(i,i+CHUNK).join(',');
+    try{
+      const resp = await safeFetch(`${API_BASE}/simple/price?ids=${encodeURIComponent(chunk)}&vs_currencies=usd`);
+      const j = await resp.json(); Object.assign(out, j);
+    }catch(e){ console.warn('bulkPrices chunk failed', e); }
+    await sleep(120);
+  }
+  return out;
+}
+
+/* ---------------- POSITIONS / TRADING ---------------- */
+function positionsKey(){ return 'cs_positions_' + (currentUser || 'guest'); }
+function loadPositionsFromStorage(){ positions = JSON.parse(localStorage.getItem(positionsKey()) || '[]'); }
+function savePositionsToStorage(){ localStorage.setItem(positionsKey(), JSON.stringify(positions)); }
+function saveCashAndRealized(){ localStorage.setItem('cs_cash', String(cash)); localStorage.setItem('cs_realized', String(realizedPL)); $('cashBalance').textContent = `$${fmt(cash)}`; $('realizedPL').textContent = `Realized P/L: $${fmt(realizedPL)}`; }
+
+function findPositionIndex(coinId){ return positions.findIndex(p=>p.coin === coinId); }
+
+/* BUY action */
+$('buyBtn').addEventListener('click', async ()=>{
+  try{
+    if(!selectedCoin) return alert('Select a coin first.');
+    const amount = parseFloat($('amount').value); if(!amount || amount <= 0) return alert('Enter a valid amount to buy.');
+    if(amount > cash) return alert('Insufficient funds.');
+    const price = await fetchPrice(selectedCoin.id);
+    if(!price) return alert('Current price unavailable for this coin — try another coin.');
+    const qty = amount / price;
+    const idx = findPositionIndex(selectedCoin.id);
+    if(idx === -1){
+      positions.push({ id:'pos_'+Date.now(), coin: selectedCoin.id, symbol: selectedCoin.symbol, name: selectedCoin.name, qty, avgBuyPrice: price, invested: amount });
+    } else {
+      const pos = positions[idx];
+      const newInvested = pos.invested + amount;
+      const newQty = pos.qty + qty;
+      const newAvg = ((pos.avgBuyPrice * pos.qty) + (price * qty)) / newQty;
+      pos.qty = newQty; pos.avgBuyPrice = newAvg; pos.invested = newInvested;
+    }
+    cash -= amount; savePositionsToStorage(); saveCashAndRealized(); renderPositions();
+    // small status update
+    updateStatus(`Bought $${fmt(amount)} of ${selectedCoin.symbol} @ $${fmt(price)}`);
+  }catch(e){ console.error('buy error', e); alert('Buy failed: ' + (e.message || e)); }
+});
+
+/* SELL functions */
+async function sellPositionById(id){
+  try{
+    const idx = positions.findIndex(p=>p.id === id); if(idx === -1) return alert('Position not found');
+    const pos = positions[idx];
+    const price = await fetchPrice(pos.coin);
+    if(!price) return alert('Price unavailable — try again later.');
+    const proceeds = pos.qty * price;
+    const realized = proceeds - pos.invested;
+    cash += proceeds; realizedPL += realized;
+    positions.splice(idx,1); savePositionsToStorage(); saveCashAndRealized(); renderPositions();
+    updateStatus(`Sold ${pos.symbol}. Proceeds: $${fmt(proceeds)}. Realized ${realized>=0?'+':''}$${fmt(Math.abs(realized))}`);
+  }catch(e){ console.error('sell error', e); alert('Sell failed: ' + (e.message || e)); }
+}
+$('sellBtn').addEventListener('click', async ()=>{
+  if(!selectedCoin) return alert('Select a coin to sell.');
+  const idx = findPositionIndex(selectedCoin.id); if(idx === -1) return alert('You have no position for this coin.');
+  const pos = positions[idx];
+  if(!confirm(`Sell entire position: ${pos.symbol} — Qty ${pos.qty.toFixed(6)}?`)) return;
+  await sellPositionById(pos.id);
+});
+
+/* ---------------- RENDER positions ---------------- */
+async function renderPositions(){
+  loadPositionsFromStorage();
+  const tbody = $('positionsBody'); tbody.innerHTML = '';
+  if(positions.length === 0){ tbody.innerHTML = `<tr><td colspan="8" class="p-3 muted">No positions yet</td></tr>`; return; }
+  const ids = [...new Set(positions.map(p=>p.coin))];
+  const priceMap = await bulkPrices(ids);
+  const agg = {};
+  positions.forEach(p=>{
+    const cur = priceMap[p.coin]?.usd || 0;
+    const val = p.qty * cur;
+    if(!agg[p.coin]) agg[p.coin] = { value:0, pl:0 };
+    agg[p.coin].value += val; agg[p.coin].pl += (val - p.invested);
+  });
+
+  positions.slice().reverse().forEach(p=>{
+    const cur = priceMap[p.coin]?.usd || 0;
+    const value = p.qty * cur;
+    const unreal = value - p.invested;
+    const unrealPct = (p.invested === 0) ? 0 : ((value / p.invested - 1) * 100);
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td class="p-2"><div class="flex items-center gap-2"><img src="${(coinMap[p.coin]||{}).image||''}" class="coin-img"/><div><div class="font-medium">${(coinMap[p.coin]||{}).symbol||p.coin}</div><div class="text-xs muted">${(coinMap[p.coin]||{}).name||''}</div></div></div></td>
+      <td class="p-2">${p.qty.toFixed(6)}</td>
+      <td class="p-2">$${fmt(p.avgBuyPrice)}</td>
+      <td class="p-2">$${fmt(cur)}</td>
+      <td class="p-2">$${fmt(p.invested)}</td>
+      <td class="p-2 ${unreal>=0?'positive':'negative'}">${unreal>=0?'+':''}$${fmt(unreal)}</td>
+      <td class="p-2 ${unrealPct>=0?'positive':'negative'}">${unrealPct>=0?'+':''}${unrealPct.toFixed(2)}%</td>
+      <td class="p-2"><button data-id="${p.id}" class="btn btn-red">Sell</button></td>`;
+    tbody.appendChild(tr);
+  });
+  tbody.querySelectorAll('button[data-id]').forEach(btn=> btn.addEventListener('click', async ()=> { const id = btn.getAttribute('data-id'); if(confirm('Sell this entire position?')) await sellPositionById(id); }));
+}
+
+/* ---------------- CSV export ---------------- */
+$('exportCsv').addEventListener('click', ()=>{
+  loadPositionsFromStorage(); if(!positions.length) return alert('No positions');
+  let csv = 'id,coin,symbol,qty,avgBuyPrice,invested\n';
+  positions.forEach(p=> csv += `${p.id},${p.coin},${p.symbol},${p.qty},${p.avgBuyPrice},${p.invested}\n`);
+  const blob = new Blob([csv], { type:'text/csv' }); const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = 'positions.csv'; a.click(); URL.revokeObjectURL(url);
+});
+
+/* ---------------- REVIEWS (fixed) ---------------- */
+function makeStar(i){ const s = document.createElement('span'); s.className='star off'; s.setAttribute('data-rating', i); s.innerHTML=`<svg viewBox="0 0 24 24" width="22" height="22" xmlns="http://www.w3.org/2000/svg"><path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>`; s.addEventListener('click', ()=>{ ratingValue = i; renderStars(); }); return s; }
+function renderStars(){ const row = $('starRow'); row.innerHTML=''; for(let i=1;i<=5;i++){ const s = makeStar(i); if(i<=ratingValue) s.classList.remove('off'), s.classList.add('on'); row.appendChild(s); } }
+$('openReview').addEventListener('click', ()=>{ $('reviewModal').classList.remove('hidden'); renderStars(); $('reviewText').value=''; });
+$('reviewClose').addEventListener('click', ()=> $('reviewModal').classList.add('hidden'));
+$('submitReview').addEventListener('click', ()=>{ const text = $('reviewText').value.trim(); if(!text) return alert('Write a review'); const key='cs_reviews_v5'; const cur = JSON.parse(localStorage.getItem(key)||'[]'); cur.push({ text, rating: ratingValue, ts: Date.now(), user: currentUser || 'Guest' }); while(cur.length>200) cur.shift(); localStorage.setItem(key, JSON.stringify(cur)); $('reviewModal').classList.add('hidden'); renderReviews(); updateStatus('Review submitted'); });
+function renderReviews(){ const key='cs_reviews_v5'; const cur = JSON.parse(localStorage.getItem(key)||'[]'); $('reviewsList').innerHTML = cur.slice().reverse().map(r=>{ const stars = '★'.repeat(r.rating) + '☆'.repeat(5-r.rating); return `<div class="p-3 rounded bg-slate-800/30 dark:bg-slate-800/40"><div class="flex justify-between"><div class="font-semibold">${r.user}</div><div class="text-xs muted">${new Date(r.ts).toLocaleString()}</div></div><div class="mt-2 text-sm">${r.text}</div><div class="mt-2 text-sm text-amber-300">${stars}</div></div>`; }).join('') || `<div class="muted text-sm">No reviews yet</div>`; }
+
+/* ---------------- RESET simulation ---------------- */
+$('resetBtn').addEventListener('click', ()=>{
+  if(!confirm('Reset simulation? This will clear positions, reviews, realized P/L, and reset cash to $10,000,000.')) return;
+  positions = []; currentUser = null; cash = 10000000; realizedPL = 0;
+  localStorage.removeItem('cs_positions_guest'); localStorage.removeItem('cs_cash'); localStorage.removeItem('cs_realized'); localStorage.removeItem('cs_reviews_v5'); localStorage.removeItem('demo_user');
+  savePositionsToStorage(); saveCashAndRealized(); renderPositions(); renderReviews(); updateAuthUI(); updateStatus('Simulation reset.');
+});
+
+/* ---------------- STATUS helper ---------------- */
+function updateStatus(msg, timeout=4000){
+  const sb = $('statusBar'); sb.textContent = msg || 'Ready';
+  if(timeout>0){ setTimeout(()=> sb.textContent = 'Ready', timeout); }
+}
+
+/* ---------------- INIT ---------------- */
+(async function init(){
+  // wire chart buttons
+  $('lineBtn').addEventListener('click', ()=>{ if(selectedCoin) drawLine(selectedCoin.id); });
+  $('candleBtn').addEventListener('click', ()=>{ if(selectedCoin) drawCandles(selectedCoin.id); });
+  $('refreshBtn').addEventListener('click', ()=>{ if(selectedCoin) selectCoin(selectedCoin); renderPositions(); });
+
+  // coin loading (start)
+  await loadCoinsLazy(50);
+
+  // initial UI state
+  cash = parseFloat(localStorage.getItem('cs_cash') || String(cash));
+  realizedPL = parseFloat(localStorage.getItem('cs_realized') || String(realizedPL));
+  $('cashBalance').textContent = `$${fmt(cash)}`;
+  $('realizedPL').textContent = `Realized P/L: $${fmt(realizedPL)}`;
+  loadPositionsFromStorage(); renderPositions(); renderReviews();
+
+  // periodic refresh
+  setInterval(()=>{ renderPositions(); }, REFRESH_INTERVAL);
+
+  updateStatus('Ready');
+})();
+
+/* expose debug helpers */
+window.CryptoSim = { loadCoinsLazy, selectCoin, drawLine, drawCandles, renderPositions, renderReviews, positions, coins };
+
+</script>
+</body>
+</html>
